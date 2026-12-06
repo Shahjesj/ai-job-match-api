@@ -1,0 +1,121 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>AI Job-Match API — Demo</title>
+<style>
+  body { font-family: system-ui, -apple-system, Segoe UI, Roboto, sans-serif; max-width: 860px; margin: 2rem auto; padding: 0 1rem; color: #1a1a1a; line-height: 1.5; }
+  h1 { margin-bottom: .2rem; } .sub { color: #555; margin-top: 0; }
+  section { border: 1px solid #ddd; border-radius: 10px; padding: 1rem; margin: 1rem 0; }
+  input, button { font: inherit; padding: .5rem; margin: .25rem .25rem .25rem 0; }
+  button { background: #2563eb; color: #fff; border: 0; border-radius: 6px; cursor: pointer; }
+  button.secondary { background: #e5e7eb; color: #111; }
+  pre { background: #f6f6f6; padding: .75rem; overflow: auto; border-radius: 6px; white-space: pre-wrap; }
+  .job { border-bottom: 1px solid #eee; padding: .5rem 0; }
+  .tag { display: inline-block; background: #eef2ff; border-radius: 999px; padding: 0 .5rem; margin: .1rem; font-size: .85rem; }
+  .score { font-weight: 700; color: #2563eb; }
+</style>
+</head>
+<body>
+<h1>🤖 AI Job-Match API</h1>
+<p class="sub">Upload a resume (PDF), get it parsed, and see ranked Python backend / AI jobs with a score and explanation. Public portfolio project by Shakhar Deb.</p>
+
+<section>
+  <h2>1. Account</h2>
+  <input id="email" type="email" placeholder="you@example.com" value="demo@example.com">
+  <input id="password" type="password" placeholder="password (6+ chars)" value="demo1234">
+  <input id="name" type="text" placeholder="Full name" value="Demo User">
+  <button onclick="register()">Register</button>
+  <button onclick="login()" class="secondary">Login</button>
+  <div id="authMsg"></div>
+</section>
+
+<section>
+  <h2>2. Jobs</h2>
+  <button onclick="seedJobs()">Seed 18 jobs</button>
+  <input id="skillFilter" placeholder="Filter by skill, e.g. Django">
+  <button onclick="loadJobs()" class="secondary">Search jobs</button>
+  <div id="jobs"></div>
+</section>
+
+<section>
+  <h2>3. Upload resume &amp; match</h2>
+  <input id="resumeFile" type="file" accept=".pdf,.txt">
+  <button onclick="uploadResume()">Upload resume</button>
+  <div id="resumeInfo"></div>
+  <button onclick="matchResume()" class="secondary">Show my matches</button>
+  <div id="matches"></div>
+</section>
+
+<section>
+  <h2>API</h2>
+  <p>Interactive docs: <a href="/docs">/docs</a> &nbsp;·&nbsp; Health: <a href="/health">/health</a></p>
+  <pre id="log">Ready. Register or log in first.</pre>
+</section>
+
+<script>
+let token = localStorage.getItem('token') || '';
+let resumeId = null;
+const log = (m) => { document.getElementById('log').textContent = typeof m === 'string' ? m : JSON.stringify(m, null, 2); };
+const headers = (json) => ({ ...(json ? {'Content-Type': 'application/json'} : {}), ...(token ? {Authorization: 'Bearer ' + token} : {}) });
+async function api(path, opts = {}) {
+  const r = await fetch(path, opts);
+  const text = await r.text();
+  let data; try { data = JSON.parse(text); } catch { data = text; }
+  if (!r.ok) throw new Error((data && data.detail) || r.statusText);
+  return data;
+}
+async function register() {
+  try {
+    const d = await api('/auth/register', {method: 'POST', headers: headers(true), body: JSON.stringify({email: emailEl().value, password: passEl().value, full_name: document.getElementById('name').value})});
+    log('Registered: ' + JSON.stringify(d)); document.getElementById('authMsg').textContent = 'Registered — now click Login.';
+  } catch (e) { log('Register failed: ' + e.message + ' (try Login if the account already exists)'); }
+}
+async function login() {
+  try {
+    const d = await api('/auth/login', {method: 'POST', headers: headers(true), body: JSON.stringify({email: emailEl().value, password: passEl().value})});
+    token = d.access_token; localStorage.setItem('token', token);
+    document.getElementById('authMsg').textContent = 'Logged in.';
+    log('Logged in. Token saved in this browser only.');
+  } catch (e) { log('Login failed: ' + e.message); }
+}
+const emailEl = () => document.getElementById('email');
+const passEl = () => document.getElementById('password');
+async function seedJobs() {
+  try { const d = await api('/jobs/seed', {method: 'POST'}); log(d); loadJobs(); } catch (e) { log('Seed failed: ' + e.message); }
+}
+async function loadJobs() {
+  try {
+    const skill = document.getElementById('skillFilter').value.trim();
+    const jobs = await api('/jobs' + (skill ? '?skill=' + encodeURIComponent(skill) : ''));
+    document.getElementById('jobs').innerHTML = jobs.map(j =>
+      `<div class="job"><strong>${j.title}</strong> — ${j.company} · ${j.location} · ${j.salary} ${j.remote ? '· Remote' : ''}<br>${j.skills.map(s => `<span class="tag">${s}</span>`).join('')} <br><small>${j.description}</small></div>`).join('') || 'No jobs found.';
+    log(`Loaded ${jobs.length} jobs.`);
+  } catch (e) { log('Jobs failed: ' + e.message); }
+}
+async function uploadResume() {
+  const f = document.getElementById('resumeFile').files[0];
+  if (!f) return log('Choose a PDF resume first.');
+  if (!token) return log('Log in first — resume upload needs an account.');
+  const fd = new FormData(); fd.append('file', f);
+  try {
+    const d = await api('/resumes/upload', {method: 'POST', headers: headers(false), body: fd});
+    resumeId = d.id;
+    document.getElementById('resumeInfo').innerHTML = `<p>Parsed <strong>${d.filename}</strong> — ${d.experience_years} year(s) experience.<br>Skills: ${d.skills.map(s => `<span class="tag">${s}</span>`).join(' ')}</p>`;
+    log(d);
+  } catch (e) { log('Upload failed: ' + e.message); }
+}
+async function matchResume() {
+  if (!resumeId) return log('Upload a resume first.');
+  try {
+    const matches = await api('/match/' + resumeId, {method: 'POST', headers: headers(false)});
+    document.getElementById('matches').innerHTML = matches.map(m =>
+      `<div class="job"><span class="score">${m.score}/100</span> — <strong>${m.job.title}</strong> at ${m.job.company} (${m.job.location})<br>${m.explanation}<br><small>Matched: ${m.matched_skills.join(', ') || 'none'} · Missing: ${m.missing_skills.join(', ') || 'none'}</small></div>`).join('');
+    log(matches);
+  } catch (e) { log('Match failed: ' + e.message); }
+}
+loadJobs();
+</script>
+</body>
+</html>
