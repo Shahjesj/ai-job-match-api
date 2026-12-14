@@ -5,6 +5,12 @@
 
 Upload a resume (PDF), get it parsed into skills + experience, and get **ranked Python backend / AI job matches** with a 0–100 score, matched/missing skills and a plain-English explanation for each match.
 
+## Live demo
+
+## Live demo
+
+Permanent deploy target: Vercel (it auto-detects the FastAPI `app` in `app/main.py`). Settings: framework `fastapi`, env `DATABASE_URL=sqlite:////tmp/app.db` and a random `SECRET_KEY` — note SQLite on serverless is ephemeral and resets on cold start/redeploy, so use Postgres via `DATABASE_URL` for durable data. The app was verified live on 2026-12-14 through a temporary tunnel (register/login, job listing, matching, `/health` and `/metrics` all exercised); the permanent URL will be added here once the Vercel deploy is authorised.
+
 ## What it demonstrates
 
 | Area | How it shows up here |
@@ -15,7 +21,8 @@ Upload a resume (PDF), get it parsed into skills + experience, and get **ranked 
 | **Resume parsing** | PDF text extraction (`pypdf`), skill extraction from a curated skill list, experience estimation |
 | **Matching engine** | Deterministic scoring: 70 pts skills + 30 pts experience, ranked, explainable |
 | **Gemini (optional)** | `GEMINI_API_KEY` rewords explanations — without a key the rule-based explanation is used and nothing fails |
-| **Testing** | `pytest`, 12 tests covering auth, jobs CRUD, upload, matching |
+| **Testing** | `pytest`, 16 tests covering auth, jobs CRUD, upload, matching, health + metrics |
+| **Observability** | `/health` (status, version, uptime) and Prometheus-style `/metrics` (request counts by route/status, latency histogram) — no extra dependencies |
 | **Docker** | `Dockerfile` + `docker-compose.yml` |
 | **Frontend** | One static page at `/` — register, browse jobs, upload a resume, see matches. No build step. |
 
@@ -95,7 +102,8 @@ score = 70 * (matched required skills / all required skills)
 
 | Method | Path | Auth | What it does |
 |---|---|---|---|
-| GET | `/health` | — | Health check |
+| GET | `/health` | — | Health check (status, version, uptime) |
+| GET | `/metrics` | — | Prometheus text metrics (counts, latency, uptime) |
 | GET | `/` | — | Demo frontend |
 | POST | `/auth/register` | — | Create account |
 | POST | `/auth/login` | — | JWT token |
@@ -123,9 +131,10 @@ ai-job-match-api/
 │   ├── database.py    # Engine/session (SQLite default, Postgres via DATABASE_URL)
 │   ├── skills.py      # Resume skill extraction + experience estimation
 │   ├── matching.py    # Scoring + explanations (Gemini optional)
+│   ├── metrics.py     # Prometheus-style metrics registry (no extra deps)
 │   └── seed_data.py   # 18 realistic Python backend / AI jobs
 ├── static/index.html  # Demo frontend (no build step)
-├── tests/test_api.py  # 12 pytest tests
+├── tests/             # 16 pytest tests (API + metrics)
 ├── sample-resume.pdf  # Sample Shakhar-style resume for a quick demo
 ├── Dockerfile
 ├── docker-compose.yml
@@ -136,9 +145,20 @@ ai-job-match-api/
 ## Tests
 
 ```bash
+pip install -r requirements-dev.txt
 pytest -v
-# 12 passed
+# 16 passed
 ```
+
+## Metrics
+
+`GET /metrics` returns Prometheus text exposition format, recorded by request-timing middleware (route-template labels, so cardinality stays bounded):
+
+- `http_requests_total{method,route,status}` — request counter
+- `http_request_duration_seconds` — latency histogram with `_sum`/`_count`
+- `app_uptime_seconds`, `app_info{service,version}` — process identity
+
+Every response also carries an `X-Response-Time-Ms` header. Counts are per-process: they reset when the process restarts (and on every serverless cold start) — fine for a demo, use a real metrics backend for production alerting.
 
 ## Configuration
 

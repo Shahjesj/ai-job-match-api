@@ -28,3 +28,6 @@ htmlcov/
 dist/
 build/
 *.egg-info/
+
+# Local deploy runtime (tunnel binary, live DB, generated secret)
+.deploy/
