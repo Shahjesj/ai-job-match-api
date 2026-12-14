@@ -1,12 +1,13 @@
 import os
+import time
 from pathlib import Path
 
-from fastapi import Depends, FastAPI, File, HTTPException, Query, UploadFile, status
-from fastapi.responses import FileResponse
+from fastapi import Depends, FastAPI, File, HTTPException, Query, Request, UploadFile, status
+from fastapi.responses import FileResponse, PlainTextResponse
 from fastapi.staticfiles import StaticFiles
 from sqlalchemy.orm import Session
 
-from app import auth, matching
+from app import auth, matching, metrics
 from app.auth import create_access_token, get_current_user, hash_password, verify_password
 from app.database import get_db, init_db
 from app.models import Job, Resume, User
@@ -42,8 +43,30 @@ if STATIC_DIR.exists():
     app.mount("/static", StaticFiles(directory=str(STATIC_DIR)), name="static")
 
 
-@app.on_event("startup")
-def startup():
+@app.middleware("http")
+async def metrics_middleware(request: Request, call_next):
+    """Time every request and record it in the metrics registry.
+
+    Uses the matched route template (e.g. /jobs/{job_id}) as the label so
+    cardinality stays bounded; unmatched paths collapse to "unmatched".
+    """
+    started = time.perf_counter()
+    response = await call_next(request)
+    duration = time.perf_counter() - started
+    route = request.scope.get("route")
+    route_label = getattr(route, "path", None) or "unmatched"
+    metrics.record(request.method, route_label, response.status_code, duration)
+    response.headers["X-Response-Time-Ms"] = f"{duration * 1000:.1f}"
+    return response
+
+
+def _ensure_db():
+    """Create tables and seed jobs. Idempotent.
+
+    Runs at import time as well as on startup: serverless hosts (Vercel)
+    may not fire ASGI startup events the way uvicorn does, and the API
+    must work on the very first cold-start request.
+    """
     init_db()
     from app.database import SessionLocal
 
@@ -54,9 +77,34 @@ def startup():
         db.close()
 
 
+try:
+    _ensure_db()
+except Exception:  # DB not writable at import (e.g. tooling) — startup retries
+    pass
+
+
+@app.on_event("startup")
+def startup():
+    _ensure_db()
+
+
 @app.get("/health")
 def health():
-    return {"status": "ok", "service": "ai-job-match-api"}
+    return {
+        "status": "ok",
+        "service": metrics.SERVICE,
+        "version": metrics.VERSION,
+        "uptime_seconds": round(metrics.uptime_seconds(), 1),
+    }
+
+
+@app.get("/metrics", include_in_schema=False)
+def prometheus_metrics():
+    """Prometheus text metrics: request counts, latency, uptime, version."""
+    return PlainTextResponse(
+        metrics.render_prometheus(),
+        media_type="text/plain; version=0.0.4; charset=utf-8",
+    )
 
 
 @app.get("/", include_in_schema=False)
