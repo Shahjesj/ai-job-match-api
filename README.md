@@ -21,7 +21,7 @@ Permanent deploy target: Vercel (it auto-detects the FastAPI `app` in `app/main.
 | **Resume parsing** | PDF text extraction (`pypdf`), skill extraction from a curated skill list, experience estimation |
 | **Matching engine** | Deterministic scoring: 70 pts skills + 30 pts experience, ranked, explainable |
 | **Gemini (optional)** | `GEMINI_API_KEY` rewords explanations — without a key the rule-based explanation is used and nothing fails |
-| **Testing** | `pytest`, 16 tests covering auth, jobs CRUD, upload, matching, health + metrics |
+| **Testing** | `pytest`, 19 tests covering auth, jobs CRUD, upload, matching, resume-ownership (IDOR) guards, health + metrics |
 | **Observability** | `/health` (status, version, uptime) and Prometheus-style `/metrics` (request counts by route/status, latency histogram) — no extra dependencies |
 | **Docker** | `Dockerfile` + `docker-compose.yml` |
 | **Frontend** | One static page at `/` — register, browse jobs, upload a resume, see matches. No build step. |
@@ -117,7 +117,7 @@ score = 70 * (matched required skills / all required skills)
 | POST | `/resumes/upload` | ✅ | Upload PDF resume → parsed skills + experience |
 | GET | `/resumes` | ✅ | Your uploaded resumes |
 | POST | `/match/{resume_id}` | ✅ | Ranked matches for a resume |
-| POST | `/match` | — | Ranked matches from `resume_id` or a `skills` list |
+| POST | `/match` | ✅ for `resume_id` | Ranked matches from your `resume_id` (owner token required) or a public `skills` list |
 
 ## Project structure
 
@@ -134,7 +134,7 @@ ai-job-match-api/
 │   ├── metrics.py     # Prometheus-style metrics registry (no extra deps)
 │   └── seed_data.py   # 18 realistic Python backend / AI jobs
 ├── static/index.html  # Demo frontend (no build step)
-├── tests/             # 16 pytest tests (API + metrics)
+├── tests/             # 19 pytest tests (API + metrics)
 ├── sample-resume.pdf  # Sample Shakhar-style resume for a quick demo
 ├── Dockerfile
 ├── docker-compose.yml
@@ -147,7 +147,7 @@ ai-job-match-api/
 ```bash
 pip install -r requirements-dev.txt
 pytest -v
-# 16 passed
+# 19 passed
 ```
 
 ## Metrics
@@ -173,6 +173,7 @@ Every response also carries an `X-Response-Time-Ms` header. Counts are per-proce
 - No secrets are committed to this repo. `.env`, `*.db`, virtualenvs and `__pycache__` are in `.gitignore`.
 - Copy `.env.example` to `.env` for local settings; the example contains only placeholders.
 - Passwords are hashed with bcrypt; JWTs expire after 24 hours.
+- Resumes are owner-only: matching by `resume_id` requires the owner's token, and another user's resume returns the same 404 as a nonexistent one (no IDOR / existence leak).
 - `sample-resume.pdf` is a sample made for this demo — it contains only public portfolio information.
 
 ## Author

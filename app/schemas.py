@@ -80,8 +80,8 @@ class ResumeOut(BaseModel):
 class MatchRequest(BaseModel):
     resume_id: Optional[int] = None
     skills: Optional[List[str]] = None
-    experience_years: Optional[int] = None
-    top_n: int = 5
+    experience_years: Optional[int] = Field(default=None, ge=0, le=60)
+    top_n: int = Field(default=5, ge=1, le=20)
 
 
 class MatchResult(BaseModel):

@@ -179,3 +179,49 @@ def test_upload_rejects_non_pdf(auth_headers):
         headers=auth_headers,
     )
     assert r.status_code == 400
+
+
+# ---------------- Resume ownership (IDOR guard) ----------------
+def _register_and_login(email):
+    client.post(
+        "/auth/register",
+        json={"email": email, "password": PASSWORD, "full_name": "Other User"},
+    )
+    r = client.post("/auth/login", json={"email": email, "password": PASSWORD})
+    assert r.status_code == 200, r.text
+    return {"Authorization": f"Bearer {r.json()['access_token']}"}
+
+
+def _upload_resume(headers):
+    r = client.post(
+        "/resumes/upload",
+        files={"file": ("resume.txt", b"Python FastAPI Docker. 2 years of experience.", "text/plain")},
+        headers=headers,
+    )
+    assert r.status_code == 200, r.text
+    return r.json()["id"]
+
+
+def test_match_by_resume_rejects_other_users_resume(auth_headers):
+    resume_id = _upload_resume(auth_headers)
+    other = _register_and_login("other@example.com")
+    # Same 404 as a nonexistent resume — existence is never confirmed.
+    assert client.post(f"/match/{resume_id}", headers=other).status_code == 404
+    assert client.post("/match", json={"resume_id": resume_id}, headers=other).status_code == 404
+
+
+def test_match_by_resume_id_requires_login(auth_headers):
+    resume_id = _upload_resume(auth_headers)
+    assert client.post("/match", json={"resume_id": resume_id}).status_code == 401
+    # The owner can still match by resume_id, and skills mode stays public.
+    r = client.post("/match", json={"resume_id": resume_id, "top_n": 2}, headers=auth_headers)
+    assert r.status_code == 200 and len(r.json()) == 2
+    assert client.post("/match", json={"skills": ["Python"]}).status_code == 200
+
+
+def test_match_request_bounds_validated():
+    assert client.post("/match", json={"skills": ["Python"], "top_n": 0}).status_code == 422
+    assert client.post("/match", json={"skills": ["Python"], "top_n": 999}).status_code == 422
+    assert client.post(
+        "/match", json={"skills": ["Python"], "experience_years": -1}
+    ).status_code == 422

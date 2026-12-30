@@ -8,7 +8,13 @@ from fastapi.staticfiles import StaticFiles
 from sqlalchemy.orm import Session
 
 from app import auth, matching, metrics
-from app.auth import create_access_token, get_current_user, hash_password, verify_password
+from app.auth import (
+    create_access_token,
+    get_current_user,
+    get_optional_user,
+    hash_password,
+    verify_password,
+)
 from app.database import get_db, init_db
 from app.models import Job, Resume, User
 from app.schemas import (
@@ -301,6 +307,22 @@ def _match_response(db: Session, skills, experience: int, top_n: int):
     ]
 
 
+def _owned_resume_or_404(db: Session, resume_id: int, owner: User) -> Resume:
+    """Fetch a resume only if it belongs to `owner`.
+
+    Another user's resume returns the same 404 as a nonexistent one, so the
+    endpoint never confirms that a guessed resume id exists (IDOR guard).
+    """
+    resume = (
+        db.query(Resume)
+        .filter(Resume.id == resume_id, Resume.user_id == owner.id)
+        .first()
+    )
+    if not resume:
+        raise HTTPException(status_code=404, detail="Resume not found")
+    return resume
+
+
 @app.post("/match/{resume_id}", response_model=list[MatchResult])
 def match_by_resume(
     resume_id: int,
@@ -308,18 +330,26 @@ def match_by_resume(
     db: Session = Depends(get_db),
     current_user: User = Depends(get_current_user),
 ):
-    resume = db.query(Resume).filter(Resume.id == resume_id).first()
-    if not resume:
-        raise HTTPException(status_code=404, detail="Resume not found")
+    resume = _owned_resume_or_404(db, resume_id, current_user)
     return _match_response(db, resume.skills or [], resume.experience_years or 0, top_n)
 
 
 @app.post("/match", response_model=list[MatchResult])
-def match_direct(payload: MatchRequest, db: Session = Depends(get_db)):
+def match_direct(
+    payload: MatchRequest,
+    db: Session = Depends(get_db),
+    current_user: User | None = Depends(get_optional_user),
+):
     if payload.resume_id is not None:
-        resume = db.query(Resume).filter(Resume.id == payload.resume_id).first()
-        if not resume:
-            raise HTTPException(status_code=404, detail="Resume not found")
+        # Matching by resume_id reads a stored resume, so it needs the
+        # owner's token. The skills-list mode below stays public.
+        if current_user is None:
+            raise HTTPException(
+                status_code=status.HTTP_401_UNAUTHORIZED,
+                detail="Log in to match by resume_id, or send a skills list",
+                headers={"WWW-Authenticate": "Bearer"},
+            )
+        resume = _owned_resume_or_404(db, payload.resume_id, current_user)
         skills, exp = resume.skills or [], resume.experience_years or 0
     else:
         skills = payload.skills or []
